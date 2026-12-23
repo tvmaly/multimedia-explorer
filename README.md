@@ -1,112 +1,162 @@
 # Multimedia Explorer
 
-An open-source example app from [OpenRouter](https://openrouter.ai) that shows how to build a multi-model media generation tool where you can use text, image, and video models together. Get access to dozens of media models just by signing in with an OpenRouter account. Try out a hosted version at https://multimedia-explorer.openrouter.ai/
+Generate AI videos and images on your own computer, using dozens of models, and pay only for what you generate.
 
-## What it does
+> This is a fork of [OpenRouterTeam/multimedia-explorer](https://github.com/OpenRouterTeam/multimedia-explorer). See [what's different in this fork](#whats-different-in-this-fork).
 
-**Image and video generation** from a unified prompt interface. Pick a model, type a prompt, and get results — images return instantly, videos run as async jobs with status polling.
+## What it is
 
-**Dynamic model discovery.** The app calls `client.models.list()` with `output_modalities=image|video|text` to fetch available models at runtime. Nothing is hardcoded — when OpenRouter adds a new model, it shows up automatically. Video model configs (supported durations, resolutions, audio) come from the `/api/v1/videos/models` endpoint.
+A small web app that you run locally. You pick a video or image model, type a prompt, and get a result you can download. The models run on [OpenRouter](https://openrouter.ai), which gives you access to many providers through one account, so you don't need a powerful computer or a separate signup for each model.
 
-**Brand moodboards.** Paste a website URL or describe a mood, and the app uses a text model to extract a brand identity — colors, personality traits, visual style, tone — that gets injected into every subsequent generation as system context.
+## Who it is for
 
-**Reference images.** Upload or paste image URLs to send as multimodal input alongside your text prompt.
+Anyone who wants to try low-cost AI video models **without an expensive, locked-in subscription**. You add credits to an OpenRouter account and pay as you go. You can compare models, make a few clips and stop whenever you like.
 
-**Generation history.** A visual timeline stores your last 50 generations with hover previews. Click any entry to restore the full context — prompt, model, references, settings — so you can iterate on past work.
-
-## How it uses the OpenRouter API
-
-The entire app runs through the [`@openrouter/sdk`](https://www.npmjs.com/package/@openrouter/sdk):
-
-```typescript
-import OpenRouter from "@openrouter/sdk";
-
-const client = new OpenRouter({ apiKey });
-```
-
-### Model discovery
-
-```
-GET /api/v1/models?output_modalities=image   → image models
-GET /api/v1/models?output_modalities=video   → video models
-GET /api/v1/models?output_modalities=text    → text models (for moodboard analysis)
-GET /api/v1/videos/models                    → video model capabilities (durations, resolutions, audio)
-```
-
-### Image generation
-
-A single `POST` to the chat completions endpoint with multipart messages — text prompt, optional base64 reference images, and optional brand context as a system message.
-
-### Video generation
-
-Video is async and job-based:
-
-1. **Submit** — `POST /api/v1/videos/generations` with prompt, model, duration, resolution, and aspect ratio. Returns a job ID.
-2. **Poll** — `GET /api/v1/videos/generations/{jobId}` every 5 seconds until status is `completed` or terminal (`failed`, `cancelled`, `expired`).
-3. **Download** — `GET /api/v1/videos/generations/{jobId}/content` returns the MP4.
-
-### Authentication
-
-Users sign in with their OpenRouter account via OAuth. See [`sign-in-with-openrouter`](https://github.com/OpenRouterTeam/sign-in-with-openrouter) for details on the auth flow.
-
-## API routes
-
-| Route | Purpose |
-|---|---|
-| `GET /api/models` | Fetch image, video, and text models + video model configs |
-| `POST /api/generate` | Generate an image from prompt, references, and brand context |
-| `POST /api/moodboard` | Analyze a URL or description to extract brand identity |
-| `POST /api/improve-prompt` | Rewrite a prompt to be more detailed and effective |
-| `POST /api/video/submit` | Submit an async video generation job |
-| `GET /api/video/[jobId]` | Poll video job status |
-| `GET /api/video/[jobId]/content` | Download completed video |
-
-## Architecture
-
-```
-app/
-├── api/
-│   ├── models/          # Dynamic model discovery
-│   ├── generate/        # Image generation
-│   ├── moodboard/       # Brand identity extraction
-│   ├── improve-prompt/  # Prompt enhancement
-│   └── video/           # Video submit, poll, download
-├── page.tsx             # State management and layout
-└── components/          # UI (form, moodboard, cards, timeline)
-
-hooks/
-├── use-models.ts             # Fetch and cache models
-├── use-openrouter-auth.ts    # OAuth context
-└── use-video-generation.ts   # Video job state machine
-
-lib/
-├── openrouter.ts        # SDK client factory
-├── openrouter-auth.ts   # OAuth 2.0 PKCE flow
-├── history-db.ts        # IndexedDB for image/video storage
-└── types.ts             # Shared types
-```
-
-All user data is client-side: metadata in `localStorage`, image blobs in `IndexedDB`.
+For example, a 5-second clip at 480p with Grok Imagine Video 1.5 Lite costs about **$0.10** (listed at $0.02 per second in December 2026). Prices vary a lot between models and can change, so check [OpenRouter's model list](https://openrouter.ai/models?output_modalities=video) before you generate.
 
 ## Getting started
 
+### What you need
+
+- [Git](https://git-scm.com/downloads)
+- [Node.js](https://nodejs.org) 20.9 or newer (includes npm)
+- An [OpenRouter account](https://openrouter.ai) with a small amount of [credit](https://openrouter.ai/settings/credits)
+
+### 1. Install and run
+
 ```bash
+git clone https://github.com/tvmaly/multimedia-explorer.git
+cd multimedia-explorer
 npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) and sign in with your OpenRouter account.
+Leave that terminal open and go to [http://localhost:3000](http://localhost:3000). To stop the app later, press `Ctrl+C` in the terminal.
 
-Optionally, copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_OPENROUTER_API_KEY` to skip OAuth during development.
+### 2. Sign in
 
-## Tech stack
+Close the welcome window, click **Sign in with OpenRouter** and approve access. You'll be sent back to the app. There is no API key to copy.
 
-- [Next.js](https://nextjs.org) 16 (App Router)
-- [React](https://react.dev) 19
-- [OpenRouter SDK](https://www.npmjs.com/package/@openrouter/sdk)
-- [Tailwind CSS](https://tailwindcss.com) v4
-- TypeScript 5
+### 3. Generate your first video
 
-## License
+1. Under **Choose a model**, click **Video**, then pick **Grok Imagine Video 1.5 Lite** from the list.
+2. Open **Output Settings** and choose **16:9**, **480p** and **5s**. Shorter clips and lower resolutions cost less.
+3. Type a prompt, such as:
+
+   > A paper boat drifting down a rainy city street at night, neon reflections, slow cinematic tracking shot
+
+4. Click **Generate Video**. This is the step that spends credits.
+5. Keep the tab open while it works. The video plays on the page when it's ready.
+6. Click **Download** to save the MP4. Do this for any clip you want to keep, because the app doesn't store video files and OpenRouter's copy can expire.
+
+Next, try the same prompt with another model, or add a starting picture under **Input Images**. Some models in the list only edit, upscale or animate existing media, so check a model's OpenRouter page if a text prompt alone doesn't work.
+
+### If something goes wrong
+
+| Problem | What to do |
+|---|---|
+| "Insufficient credits" or similar | [Add credits](https://openrouter.ai/settings/credits) to your OpenRouter account. |
+| The model list is empty | Check your internet connection, then reload the page. |
+| The terminal shows a port other than 3000 | Another program is using port 3000. Stop it and run `npm run dev` again, so sign-in can return to the expected address. |
+| A model rejects your request | Try different output settings, or a model that supports text-to-video. |
+
+### Optional: use an API key instead of signing in
+
+Copy `.env.example` to `.env.local`, uncomment the line and add your [OpenRouter key](https://openrouter.ai/settings/keys):
+
+```
+NEXT_PUBLIC_OPENROUTER_API_KEY=sk-or-v1-...
+```
+
+Restart the app afterwards. This is for local use only: the key is included in the code sent to the browser, so never deploy the app publicly with it set.
+
+## What else it does
+
+- **Image generation.** Switch to **Image** and use the same prompt box. Click **Add as Input** on a result to use it as a starting point for a video.
+- **Improve Prompt.** Has a text model rewrite your prompt with more detail. This uses a small amount of credit.
+- **Set a Mood/Brand.** Enter a website URL or describe a style, and a text model extracts colors, personality and tone. The mood applies to image generation only.
+- **Up-to-date models.** The model lists come from OpenRouter while the app runs, so new models appear without a code change.
+- **History.** Your last 50 generations appear as dots on the left. Click one to restore its prompt and settings.
+
+Your sign-in key, settings and history are stored in your browser. Prompts and input images are sent to OpenRouter and the model's provider when you generate.
+
+## What's different in this fork
+
+Compared with [the original project](https://github.com/OpenRouterTeam/multimedia-explorer):
+
+- **Newer OpenRouter SDK.** Upgraded `@openrouter/sdk` from 0.9 to 1.5.283 and updated the code for its new API.
+- **Errors show up right away.** The new SDK retries server errors for up to an hour by default. This fork turns that off for all SDK calls, so you don't wait on a hidden retry loop.
+- **Complete model lists.** Model discovery uses the SDK's built-in filter and loads every page of results.
+- **Automated tests.** Added offline tests for the API routes and an optional live test.
+- **npm instead of Bun.** `package-lock.json` replaces `bun.lock`.
+- **Newer Next.js.** Upgraded from 16.1.6 to 16.5.3.
+- **New README.** Focused on getting your first video made.
+
+## Running the tests
+
+The tests need **Node.js 26** (tested on 26.0.0), which is newer than the app itself requires. Run `npm install` first.
+
+### Offline tests
+
+These are free, need no API key and make no network requests:
+
+```bash
+npm test
+```
+
+### Live test
+
+The live test calls the real OpenRouter API and **spends credits**. It loads the model lists, then makes one prompt improvement, one moodboard and one image. It does not generate a video.
+
+1. Create a [new API key](https://openrouter.ai/settings/keys) just for testing, and give it a low credit limit.
+2. In a macOS or Linux terminal (or Git Bash or WSL on Windows), run this line, paste the key and press Enter. Nothing appears as you paste.
+
+   ```bash
+   read -rs OPENROUTER_TEST_KEY
+   ```
+
+3. Choose one text model and one image model, then run the test:
+
+   ```bash
+   export OPENROUTER_TEST_KEY
+   export OPENROUTER_TEXT_MODEL="openai/gpt-5.4-mini"
+   export OPENROUTER_IMAGE_MODEL="google/gemini-3.1-flash-lite-image"
+   RUN_OPENROUTER_LIVE=1 npm run test:live
+   ```
+
+4. Expect `pass 1` and `skipped 0`. Then clear the key from your terminal:
+
+   ```bash
+   unset OPENROUTER_TEST_KEY OPENROUTER_TEXT_MODEL OPENROUTER_IMAGE_MODEL
+   ```
+
+If a model is reported missing from the catalog, replace it with a current ID from [OpenRouter's model list](https://openrouter.ai/models). The test doesn't read `.env.local`, and it is skipped unless `RUN_OPENROUTER_LIVE=1` is set.
+
+## For developers
+
+Built with [Next.js](https://nextjs.org) 16 (App Router), [React](https://react.dev) 19, [Tailwind CSS](https://tailwindcss.com) 4, TypeScript 5 and the [OpenRouter SDK](https://www.npmjs.com/package/@openrouter/sdk). Text, image and model list requests use the SDK. Video requests call OpenRouter's HTTP API directly.
+
+| App route | Purpose | OpenRouter endpoint (under `/api/v1`) |
+|---|---|---|
+| `GET /api/models` | List image, video and text models, plus video options | `GET /models`, `GET /videos/models` |
+| `POST /api/generate` | Generate an image | `POST /chat/completions` |
+| `POST /api/improve-prompt` | Rewrite a prompt | `POST /chat/completions` |
+| `POST /api/moodboard` | Extract a brand identity from a URL or description | `POST /chat/completions` |
+| `POST /api/video/submit` | Start a video job | `POST /videos` |
+| `GET /api/video/[jobId]` | Check a video job (the app polls every 5 seconds) | `GET /videos/{jobId}` |
+| `GET /api/video/[jobId]/content` | Download a finished video | `GET /videos/{jobId}/content` |
+
+```
+app/page.tsx    Main page and state
+app/api/        The routes above
+components/     Form, cards, result and history
+hooks/          Model loading, sign-in and video job polling
+lib/            SDK client, OAuth, browser storage and shared types
+tests/          Offline and live tests
+```
+
+## Credits and license
+
+Originally created by [OpenRouter](https://github.com/OpenRouterTeam/multimedia-explorer). This fork is maintained separately.
 
 MIT
