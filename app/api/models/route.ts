@@ -14,7 +14,8 @@ const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 const client = new OpenRouter({
   httpReferer: "http://localhost:3000",
-  xTitle: "Multimedia Explorer",
+  appTitle: "Multimedia Explorer",
+  retryConfig: { strategy: "none" },
 });
 
 function stripProviderPrefix(name: string): string {
@@ -41,16 +42,14 @@ async function fetchVideoModelConfigs(): Promise<Record<string, VideoModelConfig
 }
 
 async function fetchByModality(modality: string): Promise<ModelEntry[]> {
-  // The SDK doesn't support output_modalities as a query param yet,
-  // so we pass it via serverURL to append it to the request.
-  const response = await client.models.list(undefined, {
-    serverURL: `https://openrouter.ai/api/v1?output_modalities=${modality}`,
-  });
-
-  return response.data.map((m) => ({
-    id: m.id,
-    label: stripProviderPrefix(m.name),
-  }));
+  const pages = await client.models.list({ outputModalities: modality });
+  const entries: ModelEntry[] = [];
+  for await (const page of pages) {
+    for (const model of page.result.data) {
+      entries.push({ id: model.id, label: stripProviderPrefix(model.name) });
+    }
+  }
+  return entries;
 }
 
 export async function GET() {

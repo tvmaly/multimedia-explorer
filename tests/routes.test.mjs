@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+
+// Install before importing the SDK, including the module-scoped models client.
+const api = "https://openrouter.ai/api/v1";
+const chat = api + "/chat/completions";
+const calls = [];
+const replies = new Map();
+const unexpected = [];
+globalThis.fetch = async (input, init) => {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  // 0.9 requests the entire catalog. 1.5 defaults to 500 entries per page.
+  const paged = url.pathname === "/api/v1/models" && url.searchParams.get("limit") === "500";
+  if (paged) {
+    url.searchParams.delete("limit");
+    if (url.searchParams.get("offset") === "0") url.searchParams.delete("offset");
+    url.searchParams.sort();
+  }
+  const reply = replies.get(url.href);
+  if (!reply) {
+    unexpected.push(req.url);
+    throw new Error("Unexpected request to " + req.url);
+  }
+  replies.delete(url.href);
+  const body = req.body ? await req.json() : undefined;
+  calls.push({ url: req.url, headers: req.headers, method: req.method, body });
+  return typeof reply === "function" ? reply(paged) : reply;
+};
+
+const { request, models, generate, improve, moodboard, submit, poll, download } =
+  await import("./routes.mjs");
+
+beforeEach(() => {
+  calls.length = 0;
+  unexpected.length = 0;
+  replies.clear();
+});
+
+afterEach(() => {
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual([...replies.keys()], []);
+});
+
+function completion(message) {
+  replies.set(chat, Response.json({
+    id: "gen-1", object: "chat.completion", created: 1700000000, model: "served/model",
+    system_fingerprint: null,
+    choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", ...message } }],
+  }));
+}
+
+async function check(response, status, expected) {
+  const body = await response.json();
+  assert.equal(response.status, status, JSON.stringify(body));
+  assert.deepEqual(body, expected);
+}
+
+function assertHeaders({ headers, url }) {
+  assert.equal(headers.get("authorization"), "Bearer offline");
+  assert.equal(headers.get("http-referer"), "http://localhost:3000");
+  // SDK 1.x uses the new attribution header. Direct video requests still use X-Title.
+  const title = url === chat ? headers.get("x-openrouter-title") ?? headers.get("x-title")
+    : headers.get("x-title");
+  assert.equal(title, "Multimedia Explorer");
+}
+
+const image = "data:image/png;base64,AA==";
+const part = { type: "image_url", image_url: { url: image } };
+const input = { prompt: "A lighthouse", model: "test/image" };
+const output = { imageUrl: image, model: "served/model" };
+
+test("generate sends system context, ordered references and image settings", async () => {
+  completion({ images: [part], content: "data:image/png;base64,other" });
+  const reference = "https://example.org/ref.jpg";
+  await check(await generate(request({
+    ...input, brandContext: { customSystemPrompt: "Ink" },
+    referenceImages: [image, reference], aspectRatio: "16:9", resolution: "2K",
+  })), 200, output);
+  const [call] = calls;
+  assertHeaders(call);
+  assert.equal(call.method, "POST");
+  assert.equal(call.body.model, input.model);
+  assert.deepEqual(call.body.modalities, ["image"]);
+  assert.deepEqual(call.body.image_config, { aspect_ratio: "16:9", image_size: "2K" });
+  assert.deepEqual(call.body.messages, [
+    { role: "system", content: "Ink" },
+    { role: "user", content: [
+      { type: "text", text: input.prompt }, part,
+      { type: "image_url", image_url: { url: reference } },
+    ] },
+  ]);
+});
+
+test("generate accepts a data URL and defaults invalid settings", async () => {
+  completion({ content: image });
+  await check(await generate(request({ ...input, aspectRatio: "1:8", resolution: "8K" })), 200, output);
+  assert.deepEqual(calls[0].body.image_config, { aspect_ratio: "1:1", image_size: "1K" });
+  assert.deepEqual(calls[0].body.messages, [{ role: "user", content: input.prompt }]);
+});
+
+test("generate accepts multipart output and Flash extended ratios", async () => {
+  completion({ content: [{ type: "text", text: "done" }, part] });
+  await check(await generate(request({
+    ...input, model: "google/gemini-3.1-flash-image-preview", aspectRatio: "1:8",
+  })), 200, output);
+  assert.equal(calls[0].body.image_config.aspect_ratio, "1:8");
+});
+
+test("generate preserves provider error status and detail", async () => {
+  replies.set(chat, Response.json({ error: { code: 400, message: "Bad model" } }, { status: 400 }));
+  await check(await generate(request(input)), 400, { error: "Bad model" });
+});
+
+test("generate reports a successful completion missing image data", async () => {
+  completion({ content: "No image" });
+  const response = await generate(request(input));
+  assert.equal(response.status, 500);
+  assert.equal((await response.json()).error, "Could not extract image from response");
+});
+
+test("improve uses default model, forwards prompt and trims text", async () => {
+  completion({ content: "  A lighthouse at dusk\n" });
+  await check(await improve(request({ prompt: input.prompt })), 200, { prompt: "A lighthouse at dusk" });
+  const [call] = calls;
+  assertHeaders(call);
+  assert.equal(call.body.model, "google/gemini-2.5-flash");
+  assert.equal(call.body.messages[0].role, "system");
+  assert.deepEqual(call.body.messages[1], { role: "user", content: input.prompt });
+});
+
+test("improve rejects empty completions", async () => {
+  completion({ content: null });
+  await check(await improve(request(input)), 500, { error: "No content in LLM response" });
+});
+
+test("moodboard forwards selected model and parses fenced JSON", async () => {
+  completion({ content: '```json\n{"colors":["#ffffff"]}\n```' });
+  await check(await moodboard(request(input)), 200, { colors: ["#ffffff"] });
+  assert.equal(calls[0].body.model, input.model);
+  assert.ok(calls[0].body.messages[1].content.endsWith(input.prompt));
+});
+
+test("moodboard limits website HTML to 15000 characters", async () => {
+  const url = "https://example.org/";
+  const html = "x".repeat(15000);
+  replies.set(url, new Response(html + "discard"));
+  completion({ content: '{"tone":"calm"}' });
+  await check(await moodboard(request({ url })), 200, { tone: "calm" });
+  assert.equal(calls[0].headers.has("authorization"), false);
+  const content = calls[1].body.messages[1].content;
+  assert.ok(content.includes(url));
+  assert.ok(content.endsWith(html));
+});
+
+test("moodboard reports malformed JSON", async () => {
+  completion({ content: "no JSON" });
+  const response = await moodboard(request(input));
+  assert.equal(response.status, 500);
+  assert.ok((await response.json()).error);
+});
+
+function modelEntry(kind) {
+  return {
+    endpoints: [], supported_voices: null, links: { details: api + "/model/test/" + kind },
+    id: "test/" + kind, canonical_slug: "test/" + kind, created: 1700000000,
+    name: "Test: " + kind, description: "Fixture", context_length: 4096,
+    architecture: { modality: "text->" + kind, input_modalities: ["text"], output_modalities: [kind] },
+    pricing: { prompt: "0", completion: "0" }, top_provider: { is_moderated: false },
+    per_request_limits: null, supported_parameters: [], default_parameters: null,
+  };
+}
+
+function catalog(data, total = data.length, next = null) {
+  return Response.json({ total_count: total, links: { next }, data });
+}
+
+function discovery(videoResponse) {
+  for (const kind of ["image", "video", "text"]) {
+    replies.set(api + "/models?output_modalities=" + kind, catalog([modelEntry(kind)]));
+  }
+  replies.set(api + "/videos/models", videoResponse);
+}
+
+test("models filters modalities, normalizes labels and audio flags, caches for five minutes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1700000000000 });
+  discovery(Response.json({ data: [{
+    id: "openai/sora-2-pro", supported_durations: [5], supported_resolutions: ["720p"],
+    supported_aspect_ratios: ["16:9"], generate_audio: true,
+  }] }));
+  const expected = {
+    image: [{ id: "test/image", label: "image" }],
+    video: [{ id: "test/video", label: "video" }],
+    text: [{ id: "test/text", label: "text" }],
+    videoModelConfigs: { "openai/sora-2-pro": {
+      durations: [5], resolutions: ["720p"], aspectRatios: ["16:9"],
+      supportsAudio: true, requiresAudio: true,
+    } },
+  };
+  await check(await models(), 200, expected);
+  assert.ok(calls.every(call => call.method === "GET"));
+  t.mock.timers.tick(299999);
+  await check(await models(), 200, expected);
+  assert.equal(calls.length, 4);
+  t.mock.timers.tick(1);
+  discovery(new Response(null, { status: 503 }));
+  await check(await models(), 200, { ...expected, videoModelConfigs: {} });
+  t.mock.timers.tick(300000);
+  discovery(Response.json([]));
+  replies.set(api + "/models?output_modalities=text",
+    Response.json({ error: { code: 400, message: "Bad filter" } }, { status: 400 }));
+  await check(await models(), 502, { error: "Failed to fetch models from OpenRouter" });
+});
+
+test("models returns all 501 text entries in order across the SDK page boundary", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 });
+  discovery(Response.json([]));
+  const entries = Array.from({ length: 501 }, (_, index) => ({
+    ...modelEntry("text"), id: "test/" + index, name: "Model " + index,
+  }));
+  replies.set(api + "/models?output_modalities=text", paged => {
+    if (!paged) return catalog(entries);
+    const next = api + "/models?offset=500&output_modalities=text";
+    replies.set(next, catalog(entries.slice(500), entries.length));
+    return catalog(entries.slice(0, 500), entries.length, next + "&limit=500");
+  });
+  const response = await models();
+  assert.equal(response.status, 200);
+  const { text } = await response.json();
+  assert.deepEqual(text, entries.map(entry => ({ id: entry.id, label: entry.name })));
+});
+
+const job = { params: Promise.resolve({ jobId: "job1" }) };
+test("protected routes reject missing credentials before sending requests", async () => {
+  for (const handler of [generate, improve, moodboard, submit, poll, download]) {
+    await check(await handler(request(undefined, null), job), 401, { error: "Missing API key" });
+  }
+});
+
+test("invalid inputs fail locally", async () => {
+  for (const handler of [generate, improve, moodboard, submit]) {
+    assert.equal((await handler(request({}))).status, 400);
+  }
+});
+
+test("video submission, polling and indexed binary download use direct HTTP", async () => {
+  const payload = { ...input, generate_audio: false, seed: 0, duration: 5, resolution: "720p" };
+  const videos = api + "/videos";
+  replies.set(videos, Response.json({ id: "job1" }));
+  await check(await submit(request(payload)), 200, { id: "job1" });
+  assert.deepEqual(calls[0].body, payload);
+  replies.set(videos + "/job1", Response.json({ status: "completed" }));
+  await check(await poll(request(), job), 200, { status: "completed" });
+  const bytes = new Uint8Array([0, 255, 42]);
+  replies.set(videos + "/job1/content?index=1", new Response(bytes));
+  const response = await download(request(undefined, "offline", "?index=1"), job);
+  assert.equal(response.headers.get("content-type"), "video/mp4");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+  assert.deepEqual(calls.map(call => call.method), ["POST", "GET", "GET"]);
+  calls.forEach(assertHeaders);
+});
+
+test("video submission preserves a non-JSON upstream error status", async () => {
+  replies.set(api + "/videos", new Response("Too large", { status: 413 }));
+  await check(await submit(request(input)), 413, { error: "Request too large — try smaller or fewer reference images." });
+});
+
+test("generate returns an upstream 503 without retrying", { timeout: 5000 }, async () => {
+  replies.set(chat, Response.json({ error: { code: 503, message: "Down" } }, { status: 503 }));
+  await check(await generate(request(input)), 503, { error: "Down" });
+  assert.equal(calls.length, 1);
+});
+
+test("models returns 502 on an upstream 503 without retrying", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1900000000000 });
+  discovery(Response.json([]));
+  for (const kind of ["image", "video", "text"]) {
+    replies.set(api + "/models?output_modalities=" + kind,
+      Response.json({ error: { code: 503, message: "Down" } }, { status: 503 }));
+  }
+  await check(await models(), 502, { error: "Failed to fetch models from OpenRouter" });
+  assert.equal(calls.length, 4);
+});
