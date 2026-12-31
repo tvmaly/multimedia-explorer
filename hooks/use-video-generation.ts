@@ -19,7 +19,7 @@ export interface VideoGenerationState {
   model: string | null;
 }
 
-interface SubmitParams {
+export interface SubmitParams {
   model: string;
   prompt: string;
   aspect_ratio?: string;

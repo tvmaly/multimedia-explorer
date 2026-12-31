@@ -12,10 +12,9 @@ export const ASPECT_RATIOS = ["1:1", "16:9", "9:16", "4:3", "3:2"];
 export const EXTENDED_ASPECT_RATIOS = ["1:4", "4:1", "1:8", "8:1"];
 export const RESOLUTIONS = ["1K", "2K", "4K"];
 
-/** Default fallbacks for unknown video models */
+/** Common options for global video preferences */
 export const VIDEO_ASPECT_RATIOS = ["16:9", "9:16", "1:1"];
 export const VIDEO_RESOLUTIONS = ["720p", "1080p"];
-export const VIDEO_DURATIONS = [5, 10, 15];
 
 export interface VideoModelConfig {
   durations: number[];
@@ -27,12 +26,14 @@ export interface VideoModelConfig {
 }
 
 /** Models where audio generation is mandatory */
-export const REQUIRES_AUDIO_MODELS = new Set(["openai/sora-2-pro"]);
+export const REQUIRES_AUDIO_MODELS = new Set([
+  "openai/sora-2-pro", "meta/muse-video-2", "meta/muse-video-2-20261216",
+]);
 
 export const DEFAULT_VIDEO_CONFIG: VideoModelConfig = {
-  durations: VIDEO_DURATIONS,
-  resolutions: VIDEO_RESOLUTIONS,
-  aspectRatios: VIDEO_ASPECT_RATIOS,
+  durations: [],
+  resolutions: [],
+  aspectRatios: [],
   supportsAudio: false,
 };
 

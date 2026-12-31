@@ -246,9 +246,12 @@ test("invalid inputs fail locally", async () => {
 test("video submission, polling and indexed binary download use direct HTTP", async () => {
   const payload = { ...input, generate_audio: false, seed: 0, duration: 5, resolution: "720p" };
   const videos = api + "/videos";
+  replies.set(videos + "/models", Response.json([{
+    id: input.model, supported_durations: [5], supported_parameters: ["generate_audio"],
+  }]));
   replies.set(videos, Response.json({ id: "job1" }));
   await check(await submit(request(payload)), 200, { id: "job1" });
-  assert.deepEqual(calls[0].body, payload);
+  assert.deepEqual(calls[1].body, payload);
   replies.set(videos + "/job1", Response.json({ status: "completed" }));
   await check(await poll(request(), job), 200, { status: "completed" });
   const bytes = new Uint8Array([0, 255, 42]);
@@ -256,11 +259,12 @@ test("video submission, polling and indexed binary download use direct HTTP", as
   const response = await download(request(undefined, "offline", "?index=1"), job);
   assert.equal(response.headers.get("content-type"), "video/mp4");
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
-  assert.deepEqual(calls.map(call => call.method), ["POST", "GET", "GET"]);
-  calls.forEach(assertHeaders);
+  assert.deepEqual(calls.map(call => call.method), ["GET", "POST", "GET", "GET"]);
+  calls.slice(1).forEach(assertHeaders);
 });
 
 test("video submission preserves a non-JSON upstream error status", async () => {
+  replies.set(api + "/videos/models", Response.json([]));
   replies.set(api + "/videos", new Response("Too large", { status: 413 }));
   await check(await submit(request(input)), 413, { error: "Request too large — try smaller or fewer reference images." });
 });
@@ -280,4 +284,96 @@ test("models returns 502 on an upstream 503 without retrying", { timeout: 5000 }
   }
   await check(await models(), 502, { error: "Failed to fetch models from OpenRouter" });
   assert.equal(calls.length, 4);
+});
+
+const { videoCapabilities } = await import("../lib/video-models.ts");
+const {
+  emptyPreferences, resolveVideo, videoAdjustments, loadPreferences, savePreferences, readOverrides,
+} = await import("../lib/video-settings.ts");
+const optional = {
+  id: "test/short", supported_durations: [5, 2, 3, -1, 2],
+  supported_resolutions: ["480p", "720p"], supported_aspect_ratios: ["9:16", "16:9"],
+  generate_audio: false,
+  output_modalities: [{ type: "video", supported_parameters: { generate_audio: {} } }],
+};
+const muse = { id: "meta/muse-video-2-20261216", supported_durations: [4, 6] };
+
+test("short clips, Auto and audio restrictions reach the provider", async () => {
+  for (const [metadata, duration, audio, expected] of [
+    [optional, 2, undefined, true],
+    [optional, 3, false, false],
+    [optional, -1, true, true],
+    [muse, 4, false, true],
+    [{ id: "always", generate_audio: true, output_modalities: [{ type: "video", supported_parameters: {} }] }, undefined, false, true],
+    [{ id: "silent", generate_audio: false }, undefined, true, undefined],
+    [{ id: "unknown" }, undefined, false, undefined],
+  ]) {
+    replies.set(api + "/videos/models", Response.json({ data: [metadata] }));
+    replies.set(api + "/videos", Response.json({ id: "job" }));
+    const body = { model: metadata.id, prompt: "waves" };
+    if (duration !== undefined) body.duration = duration;
+    await check(await submit(request({ ...body, generate_audio: audio })), 200, { id: "job" });
+    if (expected !== undefined) body.generate_audio = expected;
+    assert.deepEqual(calls.at(-1).body, body);
+  }
+});
+
+test("unsupported durations never start jobs", async () => {
+  for (const duration of [0, -1, 2, 5, "4"]) {
+    replies.set(api + "/videos/models", Response.json([muse]));
+    assert.equal((await submit(request({ ...input, model: muse.id, duration }))).status, 400);
+  }
+  assert.ok(calls.every(call => call.method === "GET"));
+});
+
+test("model restrictions preserve preferences across switches and break ties downward", () => {
+  const prefs = { global: { duration: 2, generateAudio: false }, models: {} };
+  const short = videoCapabilities(optional);
+  const restricted = videoCapabilities(muse);
+  const initial = resolveVideo(short, emptyPreferences, optional.id, {});
+  assert.deepEqual([initial.duration, initial.aspectRatio, initial.resolution, initial.generateAudio],
+    [5, "16:9", "720p", true]);
+  assert.equal(resolveVideo(short, prefs, optional.id, {}).duration, 2);
+  const adjusted = resolveVideo(restricted, prefs, muse.id, {});
+  assert.equal(adjusted.duration, 4);
+  assert.match(videoAdjustments("Muse Video 2", adjusted, restricted), /requires a minimum of 4 seconds/);
+  assert.equal(adjusted.generateAudio, true);
+  assert.equal(resolveVideo(short, prefs, optional.id, {}).duration, 2);
+  assert.equal(resolveVideo(restricted, emptyPreferences, muse.id, {}).duration, 4);
+  assert.equal(resolveVideo(short, prefs, optional.id, { [optional.id]: { duration: 4 } }).duration, 3);
+});
+
+test("saved settings, model reset, draft restoration and full reset", () => {
+  const data = new Map();
+  const storage = {
+    setItem: (key, value) => data.set(key, value),
+    getItem: key => data.get(key),
+    removeItem: key => data.delete(key),
+  };
+  const global = { duration: 2, generateAudio: false, resolution: "480p" };
+  const models = { [optional.id]: { duration: 3, aspectRatio: "9:16" } };
+  savePreferences(storage, { global, models });
+  const resolve = (drafts = {}) => resolveVideo(videoCapabilities(optional), loadPreferences(storage), optional.id, drafts);
+  assert.equal(resolve().duration, 3);
+  assert.equal(resolve().generateAudio, false);
+  assert.equal(resolve().resolution, "480p");
+  const draft = { [optional.id]: { duration: -1, generateAudio: true } };
+  const restored = resolve(readOverrides(JSON.parse(JSON.stringify(draft))));
+  assert.equal(restored.duration, -1);
+  assert.equal(restored.generateAudio, true);
+  assert.equal(restored.aspectRatio, "9:16");
+  savePreferences(storage, { global, models: {} });
+  assert.equal(resolve().duration, 2);
+  savePreferences(storage, emptyPreferences);
+  assert.equal(data.size, 0);
+  assert.equal(resolve().duration, 5);
+});
+
+test("metadata outage blocks unverified durations and omits unknown audio", async () => {
+  replies.set(api + "/videos/models", new Response(null, { status: 503 }));
+  assert.equal((await submit(request({ ...input, duration: 2 }))).status, 503);
+  replies.set(api + "/videos/models", new Response(null, { status: 503 }));
+  replies.set(api + "/videos", Response.json({ id: "job" }));
+  assert.equal((await submit(request({ ...input, generate_audio: true }))).status, 200);
+  assert.deepEqual(calls.at(-1).body, input);
 });

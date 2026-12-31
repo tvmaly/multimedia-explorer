@@ -54,9 +54,9 @@ export default function AccordionCards({
   onResolutionChange: (res: string) => void;
   isVideoModel: boolean;
   videoConfig: VideoModelConfig | null;
-  duration: number;
+  duration?: number;
   onDurationChange: (d: number) => void;
-  generateAudio: boolean;
+  generateAudio?: boolean;
   onGenerateAudioChange: (v: boolean) => void;
 }) {
   const [expandedCard, setExpandedCard] = useState<CardId | null>(null);
@@ -75,6 +75,7 @@ export default function AccordionCards({
           aspectRatio={aspectRatio}
           resolution={resolution}
           isVideoModel={isVideoModel}
+          generateAudio={generateAudio}
           duration={duration}
         />
       ),

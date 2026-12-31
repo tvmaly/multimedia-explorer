@@ -1,5 +1,6 @@
 import { OpenRouter } from "@openrouter/sdk";
-import { type VideoModelConfig, REQUIRES_AUDIO_MODELS } from "@/lib/types";
+import { fetchVideoModelConfigs } from "@/lib/video-models";
+import { type VideoModelConfig } from "@/lib/types";
 
 type ModelEntry = { id: string; label: string };
 type CacheData = {
@@ -23,24 +24,6 @@ function stripProviderPrefix(name: string): string {
   return colonIdx !== -1 ? name.slice(colonIdx + 2) : name;
 }
 
-async function fetchVideoModelConfigs(): Promise<Record<string, VideoModelConfig>> {
-  const res = await fetch("https://openrouter.ai/api/v1/videos/models");
-  if (!res.ok) return {};
-  const json = await res.json();
-  const models = Array.isArray(json) ? json : json.data ?? [];
-  const configs: Record<string, VideoModelConfig> = {};
-  for (const m of models) {
-    configs[m.id] = {
-      durations: m.supported_durations ?? [],
-      resolutions: m.supported_resolutions ?? [],
-      aspectRatios: m.supported_aspect_ratios ?? [],
-      supportsAudio: m.generate_audio === true,
-      ...(REQUIRES_AUDIO_MODELS.has(m.id) && { requiresAudio: true }),
-    };
-  }
-  return configs;
-}
-
 async function fetchByModality(modality: string): Promise<ModelEntry[]> {
   const pages = await client.models.list({ outputModalities: modality });
   const entries: ModelEntry[] = [];
@@ -62,7 +45,7 @@ export async function GET() {
       fetchByModality("image"),
       fetchByModality("video"),
       fetchByModality("text"),
-      fetchVideoModelConfigs(),
+      fetchVideoModelConfigs().catch(() => ({})),
     ]);
 
     const result: CacheData = { image, video, text, videoModelConfigs };

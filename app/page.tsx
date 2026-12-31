@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback } from "react";
 import { SignInButton } from "@/components/auth-button";
 import { useOpenRouterAuth } from "@/hooks/use-openrouter-auth";
 import type { BrandData } from "@/components/moodboard";
@@ -11,12 +11,15 @@ import HistoryTimeline from "@/components/history-timeline";
 import {
   DEFAULT_TEXT_MODEL,
   EXTENDED_ASPECT_RATIOS,
-  DEFAULT_VIDEO_CONFIG,
-  type VideoModelConfig,
   type ReferenceImage,
   type HistoryEntry,
   type MediaResult,
 } from "@/lib/types";
+import VideoSettings from "@/components/video-settings";
+import {
+  configFor, videoAdjustments, emptyPreferences, loadPreferences, savePreferences, readOverrides,
+  resolveVideo, type Choices, type Overrides, type Preferences,
+} from "@/lib/video-settings";
 import { useModels } from "@/hooks/use-models";
 import { useVideoGeneration } from "@/hooks/use-video-generation";
 import {
@@ -52,8 +55,8 @@ export default function Home() {
   const [moodModel, setMoodModel] = useState(DEFAULT_TEXT_MODEL);
   const [model, setModel] = useState("");
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
-  const [aspectRatio, setAspectRatio] = useState("1:1");
-  const [resolution, setResolution] = useState("1K");
+  const [imageRatio, setAspectRatio] = useState("1:1");
+  const [imageResolution, setResolution] = useState("1K");
   const [prompt, setPrompt] = useState("");
   const [mediaResult, setMediaResult] = useState<MediaResult | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -61,10 +64,28 @@ export default function Home() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [loadingVideo, setLoadingVideo] = useState(false);
   const [showWhatIsThis, setShowWhatIsThis] = useState(false);
-  const [duration, setDuration] = useState(5);
-  const [generateAudio, setGenerateAudio] = useState(false);
+  const [tab, setTab] = useState("Generate");
+  const [preferences, setPreferences] = useState(emptyPreferences);
+  const [drafts, setDrafts] = useState<Overrides>({});
+  const submitted = useRef<HistoryEntry | null>(null);
+  const videoModel = videoModels.find(m => m.id === model);
+  const isVideoModel = !!videoModel;
+  const config = configFor(model, videoModelConfigs);
+  const videoConfig = isVideoModel ? config : null;
+  const video = resolveVideo(config, preferences, model, drafts);
+  const { duration, generateAudio } = video;
+  const adjustments = videoModel ? videoAdjustments(videoModel.label, video, config) : "";
+  const aspectRatio = isVideoModel ? video.aspectRatio : imageRatio;
+  const resolution = isVideoModel ? video.resolution : imageResolution;
 
-  const isVideoModel = videoModels.some((m) => m.id === model);
+  function adjust(change: Choices) {
+    setDrafts(prev => ({ ...prev, [model]: { ...prev[model], ...change } }));
+  }
+
+  function updatePreferences(next: Preferences) {
+    savePreferences(localStorage, next);
+    setPreferences(next);
+  }
 
   const {
     state: videoState,
@@ -81,7 +102,7 @@ export default function Home() {
         model: videoState.model ?? model,
       };
       setMediaResult(result);
-      handleVideoResult(result);
+      handleVideoResult();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoState.status, videoState.videoUrl]);
@@ -95,6 +116,7 @@ export default function Home() {
     referenceImages: ReferenceImage[];
     aspectRatio: string;
     resolution: string;
+    drafts: Overrides;
     mediaResult: MediaResult | null;
   } | null>(null);
 
@@ -109,12 +131,13 @@ export default function Home() {
   useEffect(() => {
     // Only persist once we have a meaningful state (prompt or model set)
     if (!prompt && !model) return;
-    const draft = { prompt, model, aspectRatio, resolution, duration, generateAudio };
+    const draft = { prompt, model, aspectRatio: imageRatio, resolution: imageResolution, drafts };
     sessionStorage.setItem(DRAFT_STATE_KEY, JSON.stringify(draft));
-  }, [prompt, model, aspectRatio, resolution, duration, generateAudio]);
+  }, [prompt, model, imageRatio, imageResolution, drafts]);
 
   // Restore draft state after returning from OAuth redirect
   useEffect(() => {
+    setPreferences(loadPreferences(localStorage));
     const saved = sessionStorage.getItem(DRAFT_STATE_KEY);
     if (!saved) return;
     try {
@@ -123,8 +146,7 @@ export default function Home() {
       if (draft.model) setModel(draft.model);
       if (draft.aspectRatio) setAspectRatio(draft.aspectRatio);
       if (draft.resolution) setResolution(draft.resolution);
-      if (draft.duration) setDuration(draft.duration);
-      if (draft.generateAudio !== undefined) setGenerateAudio(draft.generateAudio);
+      setDrafts(readOverrides(draft.drafts));
     } catch {}
     sessionStorage.removeItem(DRAFT_STATE_KEY);
   }, []);
@@ -203,46 +225,15 @@ export default function Home() {
     localStorage.setItem("mood_model", m);
   }
 
-  function resolveVideoConfig(modelId: string): VideoModelConfig {
-    return videoModelConfigs[modelId] ?? DEFAULT_VIDEO_CONFIG;
-  }
-
-  const videoConfig = isVideoModel ? resolveVideoConfig(model) : null;
-
   function handleModelChange(newModel: string) {
-    const wasVideo = isVideoModel;
-    const willBeVideo = videoModels.some((m) => m.id === newModel);
-
+    const nextVideo = videoModels.some(m => m.id === newModel);
     setModel(newModel);
-
-    // Reset output settings when switching between image and video
-    if (wasVideo !== willBeVideo) {
-      if (willBeVideo) {
-        const config = resolveVideoConfig(newModel);
-        setAspectRatio(config.aspectRatios[0]);
-        setResolution(config.resolutions.includes("720p") ? "720p" : config.resolutions[0]);
-        setDuration(config.durations[0]);
-      } else {
-        setAspectRatio("1:1");
-        setResolution("1K");
-      }
-      resetVideo();
-    } else if (willBeVideo) {
-      // Switching between video models — reset to valid values for new model
-      const config = resolveVideoConfig(newModel);
-      if (!config.durations.includes(duration)) setDuration(config.durations[0]);
-      if (!config.resolutions.includes(resolution)) setResolution(config.resolutions.includes("720p") ? "720p" : config.resolutions[0]);
-      if (!config.aspectRatios.includes(aspectRatio)) setAspectRatio(config.aspectRatios[0]);
-    }
-
-    if (!willBeVideo && EXTENDED_ASPECT_RATIOS.includes(aspectRatio)) {
+    if (isVideoModel !== nextVideo) {
       setAspectRatio("1:1");
-    }
-
-    // Force audio on for models that require it (e.g. Sora)
-    if (willBeVideo) {
-      const config = resolveVideoConfig(newModel);
-      if (config.requiresAudio) setGenerateAudio(true);
+      setResolution("1K");
+      resetVideo();
+    } else if (!nextVideo && EXTENDED_ASPECT_RATIOS.includes(imageRatio)) {
+      setAspectRatio("1:1");
     }
   }
 
@@ -263,6 +254,10 @@ export default function Home() {
     localStorage.removeItem("moodboard_data");
     localStorage.removeItem("mood_model");
     localStorage.removeItem(HISTORY_KEY);
+    updatePreferences(emptyPreferences);
+    sessionStorage.removeItem(DRAFT_STATE_KEY);
+    setDrafts({});
+    submitted.current = null;
 
     // Clear IndexedDB
     clearAllImages().catch(console.error);
@@ -283,28 +278,16 @@ export default function Home() {
     resetVideo();
   }
 
-  function handleVideoResult(result: MediaResult) {
+  function handleVideoResult() {
     // Clear any saved "current" snapshot since we have a new generation
     setSavedCurrent(null);
 
-    const id = uuid();
-    const entry: HistoryEntry = {
-      id,
-      timestamp: Date.now(),
-      model: result.model,
-      prompt: prompt.trim(),
-      brandData,
-      referenceImages,
-      aspectRatio,
-      resolution,
-      mediaType: "video",
-      duration,
-      generateAudio,
-      videoJobId: videoState.jobId ?? undefined,
-    };
+    if (!submitted.current) return;
+    const entry = { ...submitted.current, videoJobId: videoState.jobId ?? undefined };
+    submitted.current = null;
 
     // Save data-URL reference images to IndexedDB
-    for (const ref of referenceImages) {
+    for (const ref of entry.referenceImages) {
       if (ref.url.startsWith("data:")) {
         saveImage(`ref-${ref.id}`, ref.url).catch(console.error);
       }
@@ -363,15 +346,22 @@ export default function Home() {
     [prompt, brandData, referenceImages, aspectRatio, resolution, history],
   );
 
-  function handleVideoSubmit(params: {
-    model: string;
-    prompt: string;
-    aspect_ratio: string;
-    duration: number;
-    resolution: string;
-    generate_audio: boolean;
-    input_references?: Array<{ type: "image_url"; image_url: { url: string } }>;
-  }) {
+  function handleVideoSubmit(params: Parameters<typeof submitVideo>[0]) {
+    const id = uuid();
+    submitted.current = {
+      id,
+      timestamp: Date.now(),
+      model: params.model,
+      prompt: prompt.trim(),
+      brandData,
+      referenceImages,
+      aspectRatio,
+      resolution,
+      mediaType: "video",
+      duration,
+      generateAudio,
+    };
+
     setMediaResult(null);
     submitVideo(params);
   }
@@ -386,8 +376,9 @@ export default function Home() {
         brandData,
         model,
         referenceImages,
-        aspectRatio,
-        resolution,
+        aspectRatio: imageRatio,
+        resolution: imageResolution,
+        drafts,
         mediaResult,
       });
     }
@@ -396,8 +387,12 @@ export default function Home() {
     handleBrandData(entry.brandData);
     setModel(entry.model);
     setReferenceImages(entry.referenceImages);
-    setAspectRatio(entry.aspectRatio);
-    setResolution(entry.resolution);
+    if (entry.mediaType === "video") {
+      setDrafts(prev => ({ ...prev, ...readOverrides({ [entry.model]: entry }) }));
+    } else {
+      setAspectRatio(entry.aspectRatio);
+      setResolution(entry.resolution);
+    }
     setActiveHistoryId(entry.id);
 
     if (entry.mediaType === "video" && entry.videoJobId && apiKey) {
@@ -433,6 +428,7 @@ export default function Home() {
       setReferenceImages(savedCurrent.referenceImages);
       setAspectRatio(savedCurrent.aspectRatio);
       setResolution(savedCurrent.resolution);
+      setDrafts(savedCurrent.drafts);
       setMediaResult(savedCurrent.mediaResult);
       setSavedCurrent(null);
       setActiveHistoryId(null);
@@ -512,7 +508,19 @@ export default function Home() {
         </div>
       </header>
 
-      {/* Main content with timeline sidebar */}
+      <nav aria-label="Workspace" className="max-w-5xl mx-auto px-6 pt-5 flex gap-5">
+        {["Generate", "Settings"].map(name => (
+          <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}
+            className={`cursor-pointer text-sm py-2 border-b-2 ${tab === name ? "border-accent text-accent" : "border-transparent text-muted"}`}>
+            {name}
+          </button>
+        ))}
+      </nav>
+      {tab === "Settings" && (
+        <VideoSettings models={videoModels} configs={videoModelConfigs} selected={videoModel?.id ?? ""}
+          preferences={preferences} onChange={updatePreferences} />
+      )}
+      <div hidden={tab !== "Generate"}>
       <div className="max-w-5xl mx-auto px-6 py-10 flex gap-6">
         {/* Timeline */}
         <div className="shrink-0 w-10">
@@ -543,16 +551,29 @@ export default function Home() {
               referenceImages={referenceImages}
               onReferenceImagesChange={setReferenceImages}
               aspectRatio={aspectRatio}
-              onAspectRatioChange={setAspectRatio}
+              onAspectRatioChange={isVideoModel ? aspectRatio => adjust({ aspectRatio }) : setAspectRatio}
               resolution={resolution}
-              onResolutionChange={setResolution}
+              onResolutionChange={isVideoModel ? resolution => adjust({ resolution }) : setResolution}
               isVideoModel={isVideoModel}
               videoConfig={videoConfig}
               duration={duration}
-              onDurationChange={setDuration}
+              onDurationChange={duration => adjust({ duration })}
               generateAudio={generateAudio}
-              onGenerateAudioChange={setGenerateAudio}
+              onGenerateAudioChange={generateAudio => adjust({ generateAudio })}
             />
+
+            {isVideoModel && (adjustments || drafts[model]) && (
+              <div className="flex flex-wrap gap-3 items-center justify-between text-xs text-muted">
+                <span role="status">{adjustments}</span>
+                {drafts[model] && (
+                  <button className="cursor-pointer text-accent hover:underline" onClick={() => {
+                    const next = { ...drafts };
+                    delete next[model];
+                    setDrafts(next);
+                  }}>Clear draft settings for this model</button>
+                )}
+              </div>
+            )}
 
             {/* Generate section */}
             <section className="p-6 bg-surface/80 backdrop-blur-sm border-2 border-border rounded-xl hover:border-border transition-all">
@@ -571,6 +592,7 @@ export default function Home() {
                 isVideoModel={isVideoModel}
                 duration={duration}
                 generateAudio={generateAudio}
+                unavailable={modelsLoading || (!videoModel && !imageModels.some(m => m.id === model)) || isVideoGenerating}
                 onVideoSubmit={handleVideoSubmit}
               />
             </section>
@@ -591,16 +613,8 @@ export default function Home() {
                       name: `generation-${Date.now()}.png`,
                     };
                     if (savedCurrent) {
-                      // Return to current working state and add the image there
-                      setPrompt(savedCurrent.prompt);
-                      handleBrandData(savedCurrent.brandData);
-                      setModel(savedCurrent.model);
+                      handleReturnToCurrent();
                       setReferenceImages([...savedCurrent.referenceImages, newRef]);
-                      setAspectRatio(savedCurrent.aspectRatio);
-                      setResolution(savedCurrent.resolution);
-                      setMediaResult(savedCurrent.mediaResult);
-                      setSavedCurrent(null);
-                      setActiveHistoryId(null);
                     } else {
                       setReferenceImages((prev) => [...prev, newRef]);
                     }
@@ -610,6 +624,8 @@ export default function Home() {
             )}
           </div>
         </main>
+      </div>
+
       </div>
 
       {/* Footer */}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonResponse, fallbackErrorMessage } from "@/lib/safe-json";
+import { fetchVideoModelConfigs, videoCapabilities } from "@/lib/video-models";
 
 const OPENROUTER_VIDEO_URL = "https://openrouter.ai/api/v1/videos";
 
@@ -23,9 +24,21 @@ export async function POST(request: NextRequest) {
   const payload: Record<string, unknown> = { model, prompt };
 
   if (body.aspect_ratio) payload.aspect_ratio = body.aspect_ratio;
-  if (body.duration) payload.duration = body.duration;
+  const configs = await fetchVideoModelConfigs().catch(() => null);
+  const config = configs?.[model] ?? videoCapabilities({ id: model });
+  if (body.duration !== undefined) {
+    if (!configs) {
+      return NextResponse.json({ error: "Cannot verify video duration" }, { status: 503 });
+    }
+    if (!config.durations?.includes(body.duration)) {
+      return NextResponse.json({ error: "Unsupported duration for this model" }, { status: 400 });
+    }
+    payload.duration = body.duration;
+  }
   if (body.resolution) payload.resolution = body.resolution;
-  if (body.generate_audio !== undefined) payload.generate_audio = body.generate_audio;
+  if (config.supportsAudio) {
+    payload.generate_audio = config.requiresAudio || body.generate_audio !== false;
+  }
   if (body.seed !== undefined) payload.seed = body.seed;
   if (Array.isArray(body.input_references) && body.input_references.length > 0) {
     payload.input_references = body.input_references;

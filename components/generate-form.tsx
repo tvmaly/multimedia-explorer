@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { BrandData } from "./moodboard";
 import { DEFAULT_TEXT_MODEL, type ReferenceImage, type MediaResult } from "@/lib/types";
+import type { SubmitParams } from "@/hooks/use-video-generation";
 import type { ModelOption } from "@/hooks/use-models";
 import { parseJsonResponse, fallbackErrorMessage } from "@/lib/safe-json";
 import AuthPrompt from "./auth-prompt";
@@ -23,6 +24,7 @@ export default function GenerateForm({
   duration,
   generateAudio,
   onVideoSubmit,
+  unavailable,
 }: {
   apiKey: string | null;
   brandData: BrandData | null;
@@ -36,17 +38,10 @@ export default function GenerateForm({
   onResult: (result: MediaResult | null) => void;
   onLoading: (loading: boolean) => void;
   isVideoModel: boolean;
-  duration: number;
-  generateAudio: boolean;
-  onVideoSubmit: (params: {
-    model: string;
-    prompt: string;
-    aspect_ratio: string;
-    duration: number;
-    resolution: string;
-    generate_audio: boolean;
-    input_references?: Array<{ type: "image_url"; image_url: { url: string } }>;
-  }) => void;
+  duration?: number;
+  generateAudio?: boolean;
+  unavailable: boolean;
+  onVideoSubmit: (params: SubmitParams) => void;
 }) {
   const [loading, setLoadingState] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +52,7 @@ export default function GenerateForm({
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
-    if (!prompt.trim()) return;
+    if (unavailable || !prompt.trim()) return;
 
     if (!apiKey) {
       setShowAuthPrompt(true);
@@ -260,7 +255,7 @@ export default function GenerateForm({
           {/* Generate button */}
           <button
             type="submit"
-            disabled={loading || !prompt.trim()}
+            disabled={unavailable || loading || !prompt.trim()}
             className="flex items-center gap-2 px-6 py-2.5 bg-accent hover:bg-accent-hover text-white text-sm font-medium tracking-wide rounded-lg transition-all hover:shadow-[0_0_15px_rgba(59,130,246,0.4)] disabled:opacity-50 cursor-pointer"
           >
             {loading ? (

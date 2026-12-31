@@ -51,6 +51,15 @@ Close the welcome window, click **Sign in with OpenRouter** and approve access. 
 
 Next, try the same prompt with another model, or add a starting picture under **Input Images**. Some models in the list only edit, upscale or animate existing media, so check a model's OpenRouter page if a text prompt alone doesn't work.
 
+### Short clips and video defaults
+
+In **Settings**, choose a global duration, aspect ratio, resolution and audio preference. The initial defaults are 5 seconds, 16:9, 720p and audio on. Under **Model overrides**, select a model and change any field or choose **Inherit** to follow the global value. Changes save automatically in this browser. Reset one model or all video defaults from Settings. **Delete Data** also clears these preferences.
+
+- For a two-second clip, set the global duration to **2s**, return to **Generate** and select a video model that lists **2s** in **Output Settings**. Try “A raindrop splashes into a puddle.”
+- For a three-second clip, choose **3s** in **Output Settings** on a compatible model. Try “A paper airplane glides across the desk.” Quick changes apply to that model in this draft and take priority over saved settings. Choose **Clear draft settings for this model** to use your saved preferences again.
+
+Check the duration before generating. The app keeps your model and uses the closest supported duration, choosing the shorter one on ties. A 2s preference becomes 4s on [Muse Video 2](https://openrouter.ai/meta/muse-video-2-20261216) and returns to 2s when you switch back to a compatible model. **Auto** lets the provider choose the duration. Models with mandatory audio keep it on.
+
 ### If something goes wrong
 
 | Problem | What to do |
@@ -142,7 +151,7 @@ Built with [Next.js](https://nextjs.org) 16 (App Router), [React](https://react.
 | `POST /api/generate` | Generate an image | `POST /chat/completions` |
 | `POST /api/improve-prompt` | Rewrite a prompt | `POST /chat/completions` |
 | `POST /api/moodboard` | Extract a brand identity from a URL or description | `POST /chat/completions` |
-| `POST /api/video/submit` | Start a video job | `POST /videos` |
+| `POST /api/video/submit` | Check capabilities and start a video job | `GET /videos/models`, `POST /videos` |
 | `GET /api/video/[jobId]` | Check a video job (the app polls every 5 seconds) | `GET /videos/{jobId}` |
 | `GET /api/video/[jobId]/content` | Download a finished video | `GET /videos/{jobId}/content` |
 
