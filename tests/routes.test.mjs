@@ -377,3 +377,81 @@ test("metadata outage blocks unverified durations and omits unknown audio", asyn
   assert.equal((await submit(request({ ...input, generate_audio: true }))).status, 200);
   assert.deepEqual(calls.at(-1).body, input);
 });
+
+const { durationRange, withoutDuration } = await import("../lib/video-settings.ts");
+const { estimateVideo } = await import("../lib/video-cost.ts");
+const { clipName, nextTake, reserveTake, loadTakes, takesKey } = await import("../lib/video-names.ts");
+
+test("duration labels distinguish gaps, Auto and continuous choices", () => {
+  assert.equal(durationRange([4, 6, 8]), "4s, 6s, 8s");
+  assert.equal(durationRange([-1, 4, 5, 6]), "4–6s, Auto");
+  assert.equal(durationRange([-1]), "Auto");
+  assert.equal(durationRange([]), "Provider default");
+  assert.equal(durationRange([5]), "5s");
+});
+
+test("short and long durations resolve exactly and resetting duration preserves audio", () => {
+  const config = videoCapabilities({ ...optional, supported_durations: Array.from({length: 30}, (_,i) => i+1) });
+  for (const duration of [1, 2, 3, 15, 30]) {
+    const drafts = { short: { duration, generateAudio: false } };
+    assert.equal(resolveVideo(config, emptyPreferences, "short", drafts).duration, duration);
+    assert.deepEqual(withoutDuration(drafts, "short"), { short: { generateAudio: false } });
+  }
+});
+
+test("price uses the effective duration, output resolution, audio tier and reference charges", () => {
+  const config = videoCapabilities({ ...muse, pricing_skus: {
+    video_input_seconds: "0.08", video_output_seconds_720p: "0.08",
+  } });
+  const adjusted = resolveVideo(config, { global: { duration: 2 }, models: {} }, muse.id, {});
+  assert.equal(estimateVideo(config, adjusted.duration, "720p", true, 0).usd, 0.32);
+  const tiers = { pricingSkus: {
+    duration_seconds_with_audio: "0.40", duration_seconds_without_audio: "0.20",
+    duration_seconds_with_audio_4k: "0.60", duration_seconds_without_audio_4k: "0.40",
+  } };
+  assert.equal(estimateVideo(tiers, 10, "4K", true, 0).usd, 6);
+  assert.equal(estimateVideo(tiers, 10, "720p", false, 0).usd, 2);
+  assert.equal(estimateVideo(tiers, -1, "720p", true, 0).label, "$0.40/s");
+  const cents = { pricingSkus: {
+    cents_per_video_output_second_480p: "0.5", cents_per_video_output_second_720p: "3",
+    cents_per_image_input: "1", minimum_cents_per_generation: "2",
+  } };
+  assert.equal(estimateVideo(cents, 1, "480p", true, 0).usd, 0.02);
+  assert.equal(estimateVideo(cents, 5, "480p", true, 2).usd, 0.045);
+  assert.equal(estimateVideo(cents, 10, "720p", true, 0).label, "Est. $0.30");
+});
+
+test("missing, token-based and ambiguous pricing never report a free generation", () => {
+  for (const pricingSkus of [undefined, {}, { video_tokens: "0.01" }, { duration_seconds: "bad" },
+    { duration_seconds: "0" }, { duration_seconds_4k: "1" },
+    { duration_seconds: "0.20", unknown_tier: "0.25" }]) {
+    assert.equal(estimateVideo({ pricingSkus }, 5, "720p", false, 0).label, "Estimate unavailable");
+  }
+});
+
+test("clip names handle fallback prompts, Unicode and unsafe paths", () => {
+  assert.equal(clipName("", "one two three four five six seven", "today"), "one two three four five six");
+  assert.equal(clipName("", "!!!", "2026-12-30"), "video-2026-12-30");
+  assert.equal(nextTake("../Café 雨?! .mp4", {}).filename, "café-雨.mp4");
+  assert.equal(nextTake("CON", {}).filename, "video-con.mp4");
+});
+
+test("previews never consume takes, renames and repeated downloads keep stable filenames", () => {
+  const data = new Map();
+  const storage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v) };
+  const preview = name => nextTake(name, loadTakes(storage)).filename;
+  assert.equal(preview("Paper boat"), "paper-boat.mp4");
+  assert.equal(data.size, 0);
+  const first = reserveTake(storage, "Paper Boat").take;
+  assert.equal(first.filename, "paper-boat.mp4");
+  assert.equal(preview("paper-boat!"), "paper-boat-02.mp4");
+  reserveTake(storage, "Paper boat 02");
+  assert.equal(reserveTake(storage, "Paper boat").take.filename, "paper-boat-03.mp4");
+  assert.equal(nextTake("Paper Boat", loadTakes(storage), first).filename, first.filename);
+  const renamed = reserveTake(storage, "Rain", first).take;
+  assert.equal(renamed.filename, "rain.mp4");
+  assert.equal(reserveTake(storage, "RAIN!", renamed).take.filename, "rain.mp4");
+  assert.equal(preview("Rain"), "rain-02.mp4");
+  data.delete(takesKey);
+  assert.equal(preview("Rain"), "rain.mp4");
+});

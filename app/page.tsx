@@ -15,9 +15,11 @@ import {
   type HistoryEntry,
   type MediaResult,
 } from "@/lib/types";
+import { estimateVideo } from "@/lib/video-cost";
+import { clipName, loadTakes, nextTake, reserveTake, takesKey, type Takes } from "@/lib/video-names";
 import VideoSettings from "@/components/video-settings";
 import {
-  configFor, videoAdjustments, emptyPreferences, loadPreferences, savePreferences, readOverrides,
+  configFor, defaults, durationRange, withoutDuration, videoAdjustments, emptyPreferences, loadPreferences, savePreferences, readOverrides,
   resolveVideo, type Choices, type Overrides, type Preferences,
 } from "@/lib/video-settings";
 import { useModels } from "@/hooks/use-models";
@@ -67,6 +69,9 @@ export default function Home() {
   const [tab, setTab] = useState("Generate");
   const [preferences, setPreferences] = useState(emptyPreferences);
   const [drafts, setDrafts] = useState<Overrides>({});
+  const [videoName, setVideoName] = useState("");
+  const [takes, setTakes] = useState<Takes>({});
+  const [invalid, setInvalid] = useState<string>();
   const submitted = useRef<HistoryEntry | null>(null);
   const videoModel = videoModels.find(m => m.id === model);
   const isVideoModel = !!videoModel;
@@ -77,6 +82,29 @@ export default function Home() {
   const adjustments = videoModel ? videoAdjustments(videoModel.label, video, config) : "";
   const aspectRatio = isVideoModel ? video.aspectRatio : imageRatio;
   const resolution = isVideoModel ? video.resolution : imageResolution;
+
+  const title = clipName(videoName, prompt, new Date().toISOString().slice(0, 10));
+  const resultEntry = mediaResult?.type === "video" ? history.find(e => e.id === mediaResult.historyId) : undefined;
+  const estimate = invalid === undefined
+    ? estimateVideo(config, duration, resolution, generateAudio, referenceImages.length)
+    : { label: "Check duration", detail: "Choose a supported duration before generating.", usd: undefined };
+  const preferred = preferences.models[model]?.duration ?? preferences.global.duration ?? defaults.duration;
+  const labeledModels = videoModels.map(m => ({
+    ...m, label: m.label + " — " + durationRange(configFor(m.id, videoModelConfigs).durations),
+  }));
+
+  function resetDuration() {
+    setInvalid(undefined);
+    setDrafts(prev => withoutDuration(prev, model));
+  }
+
+  function renameVideo(name: string) {
+    if (!resultEntry) return;
+    const { take, takes } = reserveTake(localStorage, name, resultEntry);
+    setTakes(takes);
+    persistHistory(history.map(e => e.id === resultEntry.id ? { ...e, ...take } : e));
+    if (videoName === resultEntry.videoName) setVideoName(name);
+  }
 
   function adjust(change: Choices) {
     setDrafts(prev => ({ ...prev, [model]: { ...prev[model], ...change } }));
@@ -96,8 +124,10 @@ export default function Home() {
   // When video generation completes, set the result
   useEffect(() => {
     if (videoState.status === "completed" && videoState.videoUrl) {
+      if (!submitted.current) return;
       const result: MediaResult = {
         type: "video",
+        historyId: submitted.current.id,
         videoUrl: videoState.videoUrl,
         model: videoState.model ?? model,
       };
@@ -116,6 +146,7 @@ export default function Home() {
     referenceImages: ReferenceImage[];
     aspectRatio: string;
     resolution: string;
+    videoName: string;
     drafts: Overrides;
     mediaResult: MediaResult | null;
   } | null>(null);
@@ -131,17 +162,19 @@ export default function Home() {
   useEffect(() => {
     // Only persist once we have a meaningful state (prompt or model set)
     if (!prompt && !model) return;
-    const draft = { prompt, model, aspectRatio: imageRatio, resolution: imageResolution, drafts };
+    const draft = { prompt, videoName, model, aspectRatio: imageRatio, resolution: imageResolution, drafts };
     sessionStorage.setItem(DRAFT_STATE_KEY, JSON.stringify(draft));
-  }, [prompt, model, imageRatio, imageResolution, drafts]);
+  }, [prompt, videoName, model, imageRatio, imageResolution, drafts]);
 
   // Restore draft state after returning from OAuth redirect
   useEffect(() => {
+    setTakes(loadTakes(localStorage));
     setPreferences(loadPreferences(localStorage));
     const saved = sessionStorage.getItem(DRAFT_STATE_KEY);
     if (!saved) return;
     try {
       const draft = JSON.parse(saved);
+      if (typeof draft.videoName === "string") setVideoName(draft.videoName);
       if (draft.prompt) setPrompt(draft.prompt);
       if (draft.model) setModel(draft.model);
       if (draft.aspectRatio) setAspectRatio(draft.aspectRatio);
@@ -227,6 +260,7 @@ export default function Home() {
 
   function handleModelChange(newModel: string) {
     const nextVideo = videoModels.some(m => m.id === newModel);
+    setInvalid(undefined);
     setModel(newModel);
     if (isVideoModel !== nextVideo) {
       setAspectRatio("1:1");
@@ -254,6 +288,10 @@ export default function Home() {
     localStorage.removeItem("moodboard_data");
     localStorage.removeItem("mood_model");
     localStorage.removeItem(HISTORY_KEY);
+    localStorage.removeItem(takesKey);
+    setTakes({});
+    setVideoName("");
+    setInvalid(undefined);
     updatePreferences(emptyPreferences);
     sessionStorage.removeItem(DRAFT_STATE_KEY);
     setDrafts({});
@@ -283,7 +321,10 @@ export default function Home() {
     setSavedCurrent(null);
 
     if (!submitted.current) return;
-    const entry = { ...submitted.current, videoJobId: videoState.jobId ?? undefined };
+    const { take, takes } = reserveTake(localStorage, submitted.current.videoName!);
+    setTakes(takes);
+    setActiveHistoryId(null);
+    const entry = { ...submitted.current, ...take, videoJobId: videoState.jobId ?? undefined };
     submitted.current = null;
 
     // Save data-URL reference images to IndexedDB
@@ -358,6 +399,8 @@ export default function Home() {
       aspectRatio,
       resolution,
       mediaType: "video",
+      videoName: title,
+      estimatedCostUsd: estimate.usd,
       duration,
       generateAudio,
     };
@@ -379,15 +422,18 @@ export default function Home() {
         aspectRatio: imageRatio,
         resolution: imageResolution,
         drafts,
+        videoName,
         mediaResult,
       });
     }
 
+    setInvalid(undefined);
     setPrompt(entry.prompt);
     handleBrandData(entry.brandData);
     setModel(entry.model);
     setReferenceImages(entry.referenceImages);
     if (entry.mediaType === "video") {
+      setVideoName(entry.videoName ?? "");
       setDrafts(prev => ({ ...prev, ...readOverrides({ [entry.model]: entry }) }));
     } else {
       setAspectRatio(entry.aspectRatio);
@@ -407,14 +453,14 @@ export default function Home() {
         if (!res.ok) throw new Error("expired");
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
-        setMediaResult({ type: "video", videoUrl: url, model: entry.model });
+        setMediaResult({ type: "video", historyId: entry.id, videoUrl: url, model: entry.model });
       } catch {
-        setMediaResult({ type: "video", videoUrl: "", model: entry.model });
+        setMediaResult({ type: "video", historyId: entry.id, videoUrl: "", model: entry.model });
       } finally {
         setLoadingVideo(false);
       }
     } else if (entry.mediaType === "video") {
-      setMediaResult({ type: "video", videoUrl: "", model: entry.model });
+      setMediaResult({ type: "video", historyId: entry.id, videoUrl: "", model: entry.model });
     } else if (entry.imageUrl) {
       setMediaResult({ type: "image", imageUrl: entry.imageUrl, model: entry.model });
     }
@@ -422,6 +468,8 @@ export default function Home() {
 
   function handleReturnToCurrent() {
     if (savedCurrent) {
+      setInvalid(undefined);
+      setVideoName(savedCurrent.videoName);
       setPrompt(savedCurrent.prompt);
       handleBrandData(savedCurrent.brandData);
       setModel(savedCurrent.model);
@@ -546,7 +594,7 @@ export default function Home() {
               model={model}
               onModelChange={handleModelChange}
               imageModels={imageModels}
-              videoModels={videoModels}
+              videoModels={labeledModels}
               modelsLoading={modelsLoading}
               referenceImages={referenceImages}
               onReferenceImagesChange={setReferenceImages}
@@ -556,8 +604,11 @@ export default function Home() {
               onResolutionChange={isVideoModel ? resolution => adjust({ resolution }) : setResolution}
               isVideoModel={isVideoModel}
               videoConfig={videoConfig}
-              duration={duration}
-              onDurationChange={duration => adjust({ duration })}
+              durationControl={{
+                values: config.durations, value: duration, estimate, preferred,
+                invalid, onInvalid: setInvalid, onChange: duration => adjust({ duration }),
+                reset: drafts[model]?.duration !== undefined || invalid !== undefined ? resetDuration : undefined,
+              }}
               generateAudio={generateAudio}
               onGenerateAudioChange={generateAudio => adjust({ generateAudio })}
             />
@@ -568,6 +619,7 @@ export default function Home() {
                 {drafts[model] && (
                   <button className="cursor-pointer text-accent hover:underline" onClick={() => {
                     const next = { ...drafts };
+                    setInvalid(undefined);
                     delete next[model];
                     setDrafts(next);
                   }}>Clear draft settings for this model</button>
@@ -577,6 +629,15 @@ export default function Home() {
 
             {/* Generate section */}
             <section className="p-6 bg-surface/80 backdrop-blur-sm border-2 border-border rounded-xl hover:border-border transition-all">
+              {isVideoModel && (
+                <label className="block mb-5 text-xs text-muted">
+                  Video name (optional)
+                  <input className="block w-full my-2 p-3 text-sm text-foreground bg-surface border border-border rounded-lg"
+                    value={videoName} maxLength={120} placeholder="Paper Boat in the Rain"
+                    onChange={e => setVideoName(e.target.value)} />
+                  <span className="break-all">Next download · {nextTake(title, takes).filename}</span>
+                </label>
+              )}
               <GenerateForm
                 apiKey={apiKey}
                 brandData={brandData}
@@ -592,7 +653,7 @@ export default function Home() {
                 isVideoModel={isVideoModel}
                 duration={duration}
                 generateAudio={generateAudio}
-                unavailable={modelsLoading || (!videoModel && !imageModels.some(m => m.id === model)) || isVideoGenerating}
+                unavailable={invalid !== undefined || modelsLoading || (!videoModel && !imageModels.some(m => m.id === model)) || isVideoGenerating}
                 onVideoSubmit={handleVideoSubmit}
               />
             </section>
@@ -602,6 +663,9 @@ export default function Home() {
               <section className="relative z-[41] p-6 bg-surface/80 backdrop-blur-sm border-2 border-border rounded-xl">
                 <ImageResult
                   result={mediaResult}
+                  videoEntry={resultEntry}
+                  takes={takes}
+                  onRename={renameVideo}
                   loading={generating}
                   loadingVideo={loadingVideo}
                   videoStatus={isVideoGenerating || videoState.status === "failed" ? videoState.status : undefined}

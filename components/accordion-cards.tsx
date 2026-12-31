@@ -1,5 +1,6 @@
 "use client";
 
+import type { DurationProps } from "./duration-control";
 import { useState } from "react";
 import type { CardId, ReferenceImage, VideoModelConfig } from "@/lib/types";
 import type { ModelOption } from "@/hooks/use-models";
@@ -30,8 +31,7 @@ export default function AccordionCards({
   onResolutionChange,
   isVideoModel,
   videoConfig,
-  duration,
-  onDurationChange,
+  durationControl,
   generateAudio,
   onGenerateAudioChange,
 }: {
@@ -54,8 +54,7 @@ export default function AccordionCards({
   onResolutionChange: (res: string) => void;
   isVideoModel: boolean;
   videoConfig: VideoModelConfig | null;
-  duration?: number;
-  onDurationChange: (d: number) => void;
+  durationControl: DurationProps;
   generateAudio?: boolean;
   onGenerateAudioChange: (v: boolean) => void;
 }) {
@@ -76,7 +75,8 @@ export default function AccordionCards({
           resolution={resolution}
           isVideoModel={isVideoModel}
           generateAudio={generateAudio}
-          duration={duration}
+          duration={durationControl.value}
+          estimate={durationControl.estimate}
         />
       ),
     },
@@ -140,8 +140,7 @@ export default function AccordionCards({
                 model={model}
                 isVideoModel={isVideoModel}
                 videoConfig={videoConfig}
-                duration={duration}
-                onDurationChange={onDurationChange}
+                durationControl={durationControl}
                 generateAudio={generateAudio}
                 onGenerateAudioChange={onGenerateAudioChange}
               />

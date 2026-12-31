@@ -1,7 +1,8 @@
+import DurationControl from "./duration-control";
 import { useState } from "react";
 import type { ModelOption } from "@/hooks/use-models";
 import { VIDEO_ASPECT_RATIOS, VIDEO_RESOLUTIONS, type VideoModelConfig } from "@/lib/types";
-import { configFor, defaults, durationLabel, emptyPreferences, type Choices, type Preferences } from "@/lib/video-settings";
+import { configFor, durationRange, defaults, durationLabel, emptyPreferences, type Choices, type Preferences } from "@/lib/video-settings";
 
 const selectStyle = "block w-full mt-2 bg-surface text-foreground border border-border rounded-lg p-2.5 text-sm";
 const resetStyle = "text-xs text-accent cursor-pointer hover:underline";
@@ -13,7 +14,8 @@ function Fields({ choices, options, inherit, change }: {
   inherit?: typeof defaults;
   change: (next: Choices) => void;
 }) {
-  function field(key: keyof Choices, title: string, values: (string | number | boolean)[]) {
+  const [invalid, setInvalid] = useState<string>();
+  function field(key: Exclude<keyof Choices, "duration">, title: string, values: (string | boolean)[]) {
     const label = (v: string | number | boolean) => typeof v === "boolean" ? v ? "On" : "Off"
       : typeof v === "number" ? durationLabel(v) : v;
     const locked = key === "generateAudio" && options.requiresAudio;
@@ -28,7 +30,6 @@ function Fields({ choices, options, inherit, change }: {
             const value = event.target.value;
             if (!value) delete next[key];
             else if (key === "generateAudio") next[key] = value === "true";
-            else if (key === "duration") next[key] = Number(value);
             else next[key] = value;
             change(next);
           }}>
@@ -44,8 +45,18 @@ function Fields({ choices, options, inherit, change }: {
     );
   }
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {field("duration", "Duration", options.durations)}
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="sm:col-span-2 lg:col-span-3 space-y-2">
+        <DurationControl values={options.durations} invalid={invalid} onInvalid={setInvalid}
+          value={choices.duration ?? inherit?.duration}
+          onChange={duration => change({ ...choices, duration })} />
+        {inherit && <button className={resetStyle} onClick={() => {
+          const next = { ...choices };
+          delete next.duration;
+          setInvalid(undefined);
+          change(next);
+        }}>{choices.duration === undefined ? "Inheriting" : "Inherit"} global duration ({durationLabel(inherit.duration)})</button>}
+      </div>
       {field("aspectRatio", "Aspect ratio", options.aspectRatios)}
       {field("resolution", "Resolution", options.resolutions)}
       {field("generateAudio", "Audio", options.supportsAudio ? [true, false] : [])}
@@ -60,6 +71,7 @@ export default function VideoSettings({ models, configs, preferences, onChange, 
   onChange: (next: Preferences) => void;
   selected: string;
 }) {
+  const [resetVersion, setResetVersion] = useState(0);
   const [selection, setSelection] = useState(selected);
   const id = selection || models[0]?.id;
   const available = models.map(m => configFor(m.id, configs));
@@ -75,10 +87,10 @@ export default function VideoSettings({ models, configs, preferences, onChange, 
       <section className="p-6 bg-surface border border-border rounded-xl space-y-4">
         <div className="flex justify-between gap-4">
           <h2 className="font-heading font-bold">Video defaults</h2>
-          <button className={resetStyle} onClick={() => onChange(emptyPreferences)}>Reset all video defaults</button>
+          <button className={resetStyle} onClick={() => { setResetVersion(v => v + 1); onChange(emptyPreferences); }}>Reset all video defaults</button>
         </div>
         <p className="text-sm text-muted">Changes save in this browser. Output Settings take priority for the current draft. Each model uses the closest duration it supports.</p>
-        <Fields choices={global} change={global => onChange({ ...preferences, global })} options={{
+        <Fields key={resetVersion} choices={global} change={global => onChange({ ...preferences, global })} options={{
           durations: unique([1, 2, 3, 5, ...available.flatMap(c => c.durations)]).sort((a,b) => a-b),
           resolutions: unique([...VIDEO_RESOLUTIONS, ...available.flatMap(c => c.resolutions)]),
           aspectRatios: unique([...VIDEO_ASPECT_RATIOS, ...available.flatMap(c => c.aspectRatios)]),
@@ -88,12 +100,12 @@ export default function VideoSettings({ models, configs, preferences, onChange, 
       {id && <section className="p-6 bg-surface border border-border rounded-xl space-y-4">
         <div className="flex justify-between gap-4">
           <h2 className="font-heading font-bold">Model overrides</h2>
-          <button className={resetStyle} onClick={() => updateModel({})}>Reset this model</button>
+          <button className={resetStyle} onClick={() => { setResetVersion(v => v + 1); updateModel({}); }}>Reset this model</button>
         </div>
         <select aria-label="Model to customize" className={selectStyle} value={id} onChange={e => setSelection(e.target.value)}>
-          {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+          {models.map(m => <option key={m.id} value={m.id}>{m.label} — {durationRange(configFor(m.id, configs).durations)}</option>)}
         </select>
-        <Fields choices={preferences.models[id] ?? {}} options={configFor(id, configs)} inherit={global} change={updateModel} />
+        <Fields key={id + resetVersion} choices={preferences.models[id] ?? {}} options={configFor(id, configs)} inherit={global} change={updateModel} />
       </section>}
     </main>
   );

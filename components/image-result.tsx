@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import type { MediaResult } from "@/lib/types";
+import { clipName, nextTake, type Takes } from "@/lib/video-names";
+import type { HistoryEntry, MediaResult } from "@/lib/types";
 import type { VideoStatus } from "@/hooks/use-video-generation";
 
 function ElapsedTime() {
@@ -21,6 +22,7 @@ function ElapsedTime() {
 
 export default function ImageResult({
   result,
+  videoEntry, takes, onRename,
   loading,
   loadingVideo,
   onAddAsInputImage,
@@ -28,12 +30,16 @@ export default function ImageResult({
   videoError,
 }: {
   result: MediaResult | null;
+  videoEntry?: HistoryEntry;
+  takes: Takes;
+  onRename: (name: string) => void;
   loading: boolean;
   loadingVideo?: boolean;
   onAddAsInputImage?: (url: string) => void;
   videoStatus?: VideoStatus;
   videoError?: string | null;
 }) {
+  const [editing, setEditing] = useState<{ id: string; name: string }>();
   const [added, setAdded] = useState(false);
 
   useEffect(() => {
@@ -108,6 +114,13 @@ export default function ImageResult({
   const isVideo = result.type === "video";
   const isExpiredVideo = isVideo && !result.videoUrl;
 
+  const edit = videoEntry && editing?.id === videoEntry.id ? editing : undefined;
+  const name = videoEntry && clipName(edit?.name ?? videoEntry.videoName ?? "", videoEntry.prompt,
+    new Date(videoEntry.timestamp).toISOString().slice(0, 10));
+  const filename = name && videoEntry
+    ? edit ? nextTake(name, takes, videoEntry).filename : videoEntry.filename ?? nextTake(name, {}).filename
+    : "video.mp4";
+
   function handleDownload() {
     if (!result) return;
 
@@ -117,7 +130,7 @@ export default function ImageResult({
       link.download = `multimedia-explorer-${Date.now()}.png`;
     } else {
       link.href = result.videoUrl;
-      link.download = `multimedia-explorer-${Date.now()}.mp4`;
+      link.download = filename;
     }
     document.body.appendChild(link);
     link.click();
@@ -145,7 +158,7 @@ export default function ImageResult({
               {added ? "Added" : "Add as Input"}
             </button>
           )}
-          {!isExpiredVideo && (
+          {!isExpiredVideo && !edit && (
             <button
               onClick={handleDownload}
               className="px-4 py-2 text-xs tracking-wide border border-border rounded-lg hover:border-accent/40 hover:text-accent hover:shadow-[0_0_8px_rgba(59,130,246,0.1)] transition-all cursor-pointer"
@@ -155,6 +168,27 @@ export default function ImageResult({
           )}
         </div>
       </div>
+
+      {videoEntry && name && (
+        <div className="space-y-2 text-sm">
+          {edit ? (
+            <form className="flex flex-wrap items-center gap-3" onSubmit={e => {
+              e.preventDefault();
+              onRename(name);
+              setEditing(undefined);
+            }}>
+              <input aria-label="Rename video" maxLength={120} autoFocus className="p-2 bg-surface border border-border rounded-lg"
+                value={edit.name} onChange={e => setEditing({ ...edit, name: e.target.value })} />
+              <button className="text-accent cursor-pointer">Save name</button>
+              <button type="button" className="cursor-pointer" onClick={() => setEditing(undefined)}>Cancel</button>
+            </form>
+          ) : (
+            <div className="break-words">{name} <button type="button" className="ml-2 text-xs text-accent cursor-pointer"
+              onClick={() => setEditing({ id: videoEntry.id, name })}>Rename</button></div>
+          )}
+          <p className="text-xs text-muted break-all">{filename}</p>
+        </div>
+      )}
 
       <div className="rounded-xl overflow-hidden border border-border bg-surface/50 hover:border-accent/20 transition-all">
         {isExpiredVideo ? (

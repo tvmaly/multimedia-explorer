@@ -3,6 +3,7 @@ import { REQUIRES_AUDIO_MODELS, type VideoModelConfig } from "@/lib/types";
 type ParametersList = string[] | Record<string, unknown>;
 interface VideoMetadata {
   id: string;
+  pricing_skus?: Record<string, string>;
   supported_durations?: number[];
   supported_resolutions?: string[];
   supported_aspect_ratios?: string[];
@@ -19,6 +20,7 @@ export function videoCapabilities(m: VideoMetadata): VideoModelConfig {
     : !!params && Object.hasOwn(params, "generate_audio");
   const required = REQUIRES_AUDIO_MODELS.has(m.id) || (m.generate_audio === true && !toggle);
   return {
+    ...(m.pricing_skus && { pricingSkus: m.pricing_skus }),
     durations: [...new Set(m.supported_durations ?? [])]
       .filter(d => d === -1 || (Number.isInteger(d) && d > 0)).sort((a, b) => a - b),
     resolutions: m.supported_resolutions ?? [],

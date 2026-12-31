@@ -17,6 +17,7 @@ export const VIDEO_ASPECT_RATIOS = ["16:9", "9:16", "1:1"];
 export const VIDEO_RESOLUTIONS = ["720p", "1080p"];
 
 export interface VideoModelConfig {
+  pricingSkus?: Record<string, string>;
   durations: number[];
   resolutions: string[];
   aspectRatios: string[];
@@ -39,7 +40,7 @@ export const DEFAULT_VIDEO_CONFIG: VideoModelConfig = {
 
 export type MediaResult =
   | { type: "image"; imageUrl: string; model: string }
-  | { type: "video"; videoUrl: string; model: string };
+  | { type: "video"; historyId: string; videoUrl: string; model: string };
 
 export interface HistoryEntry {
   id: string;
@@ -56,4 +57,8 @@ export interface HistoryEntry {
   duration?: number;
   generateAudio?: boolean;
   videoJobId?: string;
+  videoName?: string;
+  filename?: string;
+  takeNumber?: number;
+  estimatedCostUsd?: number;
 }

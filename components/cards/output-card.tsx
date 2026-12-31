@@ -7,6 +7,7 @@ import {
   type VideoModelConfig,
 } from "@/lib/types";
 
+import DurationControl, { type DurationProps } from "../duration-control";
 import { durationLabel } from "@/lib/video-settings";
 
 const GEMINI_FLASH_MODEL = "google/gemini-3.1-flash-image-preview";
@@ -16,12 +17,14 @@ export function OutputCardHeader({
   resolution,
   isVideoModel,
   duration,
+  estimate,
   generateAudio,
 }: {
   aspectRatio: string;
   resolution: string;
   isVideoModel?: boolean;
   duration?: number;
+  estimate?: DurationProps["estimate"];
   generateAudio?: boolean;
 }) {
   return (
@@ -30,6 +33,7 @@ export function OutputCardHeader({
       <div className="text-xs text-muted mt-1 tracking-wide">
         {aspectRatio || "Default ratio"} / {resolution || "Default resolution"}
         {isVideoModel && ` / ${durationLabel(duration)} / Audio ${generateAudio === undefined ? "unavailable" : generateAudio ? "on" : "off"}`}
+        {isVideoModel && estimate && <span className="block text-accent mt-1" title={estimate.detail}>{estimate.label}</span>}
       </div>
     </div>
   );
@@ -43,8 +47,7 @@ export function OutputCardBody({
   model,
   isVideoModel,
   videoConfig,
-  duration,
-  onDurationChange,
+  durationControl,
   generateAudio,
   onGenerateAudioChange,
 }: {
@@ -55,15 +58,11 @@ export function OutputCardBody({
   model: string;
   isVideoModel?: boolean;
   videoConfig?: VideoModelConfig | null;
-  duration?: number;
-  onDurationChange?: (d: number) => void;
+  durationControl: DurationProps;
   generateAudio?: boolean;
   onGenerateAudioChange?: (v: boolean) => void;
 }) {
 
-  const seconds = videoConfig?.durations.filter(d => d > 0) ?? [];
-  const min = seconds[0];
-  const max = seconds.at(-1);
   const showExtended = !isVideoModel && model === GEMINI_FLASH_MODEL;
   const ratios = videoConfig
     ? videoConfig.aspectRatios
@@ -124,32 +123,7 @@ export function OutputCardBody({
 
       {videoConfig && (
         <div className="flex flex-wrap gap-6 items-end">
-          <div>
-            <label className="block text-[10px] font-medium text-muted uppercase tracking-[0.15em] mb-2">
-              Duration {min && ` · Min ${min}s / Max ${max}s`}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {videoConfig.durations.length > 6 ? (
-                <select aria-label="Duration" className="p-2 bg-surface rounded-lg text-sm border border-border"
-                  value={duration} onChange={e => onDurationChange?.(Number(e.target.value))}>
-                  {videoConfig.durations.map(d => <option key={d} value={d}>{durationLabel(d)}</option>)}
-                </select>
-              ) : videoConfig.durations.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => onDurationChange?.(d)}
-                  className={`px-3 py-1.5 text-xs tracking-wide rounded-lg border transition-all cursor-pointer ${
-                    duration === d
-                      ? "bg-accent text-white border-accent shadow-[0_0_10px_rgba(59,130,246,0.3)]"
-                      : "bg-surface border-border text-muted hover:text-foreground hover:border-accent/30 hover:shadow-[0_0_6px_rgba(59,130,246,0.08)]"
-                  }`}
-                >
-                  {durationLabel(d)}
-                </button>
-              ))}
-            </div>
-          </div>
+          <DurationControl {...durationControl} />
 
           {videoConfig.supportsAudio && (
             <label

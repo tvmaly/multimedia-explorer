@@ -50,15 +50,20 @@ export function durationLabel(d?: number) {
   return d === -1 ? "Auto" : d ? d + "s" : "Provider default";
 }
 
+export function withoutDuration(drafts: Overrides, id: string) {
+  const choices = { ...drafts[id] };
+  delete choices.duration;
+  const next = { ...drafts, [id]: choices };
+  if (!Object.keys(choices).length) delete next[id];
+  return next;
+}
+
 export function resolveVideo(config: VideoModelConfig, preferences: Preferences, id: string, draft: Overrides) {
   const wanted = { ...defaults, ...preferences.global, ...preferences.models[id], ...draft[id] };
   const seconds = config.durations.filter(d => d > 0);
   const target = wanted.duration === -1 ? defaults.duration : wanted.duration;
   const duration = config.durations.includes(wanted.duration) ? wanted.duration
-    : seconds.length ? seconds.reduce((best, d) => {
-      const diff = Math.abs(d - target) - Math.abs(best - target);
-      return diff < 0 || (diff === 0 && d < best) ? d : best;
-    }) : config.durations.at(0);
+    : seconds.length ? nearestDuration(seconds, target) : config.durations.at(0);
   const fit = (values: string[], value: string, fallback: string) =>
     values.includes(value) ? value : values.includes(fallback) ? fallback : values[0] ?? "";
   return {
@@ -84,4 +89,18 @@ export function videoAdjustments(label: string, video: ReturnType<typeof resolve
   if (resolution && resolution !== wanted.resolution) notes.push(`Using ${resolution} because ${wanted.resolution} is unavailable.`);
   if (!wanted.generateAudio && config.requiresAudio) notes.push(`${label} requires audio.`);
   return notes.join(" ");
+}
+
+export function durationRange(values: number[]) {
+  const seconds = values.filter(d => d > 0);
+  const continuous = seconds.length > 1 && seconds.at(-1)! - seconds[0] === seconds.length - 1;
+  const range = continuous ? `${seconds[0]}–${seconds.at(-1)}s` : seconds.map(durationLabel).join(", ");
+  return [range, values.includes(-1) && "Auto"].filter(Boolean).join(", ") || "Provider default";
+}
+
+export function nearestDuration(seconds: number[], target: number) {
+  return seconds.reduce((best, d) => {
+    const diff = Math.abs(d - target) - Math.abs(best - target);
+    return diff < 0 || (diff === 0 && d < best) ? d : best;
+  });
 }

@@ -51,14 +51,28 @@ Close the welcome window, click **Sign in with OpenRouter** and approve access. 
 
 Next, try the same prompt with another model, or add a starting picture under **Input Images**. Some models in the list only edit, upscale or animate existing media, so check a model's OpenRouter page if a text prompt alone doesn't work.
 
-### Short clips and video defaults
+### Video duration and defaults
 
-In **Settings**, choose a global duration, aspect ratio, resolution and audio preference. The initial defaults are 5 seconds, 16:9, 720p and audio on. Under **Model overrides**, select a model and change any field or choose **Inherit** to follow the global value. Changes save automatically in this browser. Reset one model or all video defaults from Settings. **Delete Data** also clears these preferences.
+In **Settings**, choose a global **Preferred duration**, aspect ratio, resolution and audio preference. The initial defaults are 5 seconds, 16:9, 720p and audio on. Under **Model overrides**, select a model and change any field or choose **Inherit** to follow the global value. Changes save automatically in this browser. Reset one model or all video defaults from Settings. **Delete Data** also clears these preferences.
 
 - For a two-second clip, set the global duration to **2s**, return to **Generate** and select a video model that lists **2s** in **Output Settings**. Try “A raindrop splashes into a puddle.”
 - For a three-second clip, choose **3s** in **Output Settings** on a compatible model. Try “A paper airplane glides across the desk.” Quick changes apply to that model in this draft and take priority over saved settings. Choose **Clear draft settings for this model** to use your saved preferences again.
 
 Check the duration before generating. The app keeps your model and uses the closest supported duration, choosing the shorter one on ties. A 2s preference becomes 4s on [Muse Video 2](https://openrouter.ai/meta/muse-video-2-20261216) and returns to 2s when you switch back to a compatible model. **Auto** lets the provider choose the duration. Models with mandatory audio keep it on.
+
+The model selector lists each model’s supported lengths. A range like **1–15s** includes every whole second. A list like **4s, 6s, 8s** allows only those choices. For longer lists, type a number of seconds in **Output Settings**, use the presets, or press **−** and **+** to move between supported lengths. **Use preferred duration** resets just the duration and keeps your other draft changes.
+
+### Estimated cost
+
+Look beside **Duration** or in the collapsed **Output Settings** summary for the estimated price in USD. Hover over the price for the calculation. For example, at $0.03 per second a 10-second clip costs about $0.30 before any input charges. The estimate uses the actual duration selected for submission, resolution, audio setting, applicable reference image fees and published minimum charges.
+
+**Auto** can show a per-second rate. **Estimate unavailable** means the app cannot reliably calculate the price, for example when billing depends on video tokens. You can still generate. [OpenRouter’s billing details](https://openrouter.ai/docs/api_reference/videos#billing) explain why final charges may differ.
+
+### Naming and downloading takes
+
+Enter **Video name** above the prompt to preview the next download. “Paper Boat” gives you `paper-boat.mp4`, then `paper-boat-02.mp4` and `paper-boat-03.mp4` for subsequent successful takes. Leave it blank to use the first six prompt words or a date if needed. Failed jobs do not consume numbers.
+
+Choose **Rename** on a result or reopen a video from history to change its name. Each download of that take uses the saved name. Files already on disk stay untouched, and your browser may append a suffix if a file already exists. Take counters stay in this browser even after a clip leaves the 50-entry history. **Delete Data** clears them.
 
 ### If something goes wrong
 
