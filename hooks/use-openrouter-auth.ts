@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useState,
+  useSyncExternalStore,
   useEffect,
   useCallback,
   useRef,
@@ -12,7 +13,6 @@ import {
 import React from "react";
 import {
   getApiKey,
-  setApiKey as storeApiKey,
   clearApiKey,
   onAuthChange,
   initiateOAuth,
@@ -33,17 +33,11 @@ export interface OpenRouterAuthContext {
 const AuthContext = createContext<OpenRouterAuthContext | null>(null);
 
 export function OpenRouterAuthProvider({ children }: { children: ReactNode }) {
-  const [apiKey, setApiKey] = useState<string | null>(getApiKey());
+  // Hydrate with the server's signed-out snapshot, then read browser storage.
+  const apiKey = useSyncExternalStore(onAuthChange, getApiKey, () => null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const callbackProcessed = useRef(false);
-
-  // Listen for auth changes (including from other tabs via storage events)
-  useEffect(() => {
-    return onAuthChange(() => {
-      setApiKey(getApiKey());
-    });
-  }, []);
 
   // Handle OAuth callback on mount
   useEffect(() => {
@@ -63,7 +57,6 @@ export function OpenRouterAuthProvider({ children }: { children: ReactNode }) {
           const url = new URL(window.location.href);
           url.searchParams.delete("code");
           window.history.replaceState({}, "", url.toString());
-          setApiKey(getApiKey());
         })
         .catch((err) => {
           setError(err.message);
@@ -81,7 +74,6 @@ export function OpenRouterAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     clearApiKey();
-    setApiKey(null);
     setError(null);
   }, []);
 
